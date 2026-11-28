@@ -291,7 +291,10 @@ jobs:
         run: |
           eval "$(. ./tools/rootfs/boot-ramdisk/accepted-aarch64.env; printf 'release=%s file=%s' "$UML_BOOT_BASE_RELEASE" "$UML_BOOT_BASE_FILE")"
           mkdir -p ".build/rootfs/$release"
-          gh release download ci-inputs -p "$file" -D ".build/rootfs/$release"
+          # The accepted inputs live in the upstream repository's release, so a
+          # fork's token cannot see them under its own name.
+          gh release download ci-inputs --repo heyskylo/KellyLinux \
+            -p "$file" -D ".build/rootfs/$release"
 
       - name: Restore dependency prefixes
         id: deps
