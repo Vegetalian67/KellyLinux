@@ -126,12 +126,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A hosted image that already carries the Xcode this project needs is
+      # used as it is; the download below stays for images that do not. The
+      # download wants the owner's Apple ID and a two-factor code typed into an
+      # issue, so a fork cannot run it.
+      - name: Choose Xcode
+        id: xc
+        run: |
+          installed=$(xcodebuild -version 2>/dev/null | head -1 | awk '{print $2}')
+          echo "hosted Xcode: ${installed:-none}"
+          major=${installed%%.*}
+          if [ -n "$major" ] && [ "$major" -ge 27 ]; then
+            echo "use_hosted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_hosted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # shortcut: hosted images carry no Xcode 27 yet; drop these steps once one does.
       # Unpacking the .xip takes most of the install, so the unpacked Xcode is
       # cached as a zstd archive. The .xip stays cached beneath it so a lost
       # archive is rebuilt without asking the Apple ID for a code.
       - name: Restore installed Xcode
         id: xcodeapp
+        if: steps.xc.outputs.use_hosted != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/xcode-app
@@ -139,14 +156,14 @@ jobs:
 
       - name: Restore Xcode download
         id: xcode
-        if: steps.xcodeapp.outputs.cache-hit != 'true'
+        if: steps.xc.outputs.use_hosted != 'true' && steps.xcodeapp.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/xcode-xip
           key: xcode-xip-${{ env.XCODE_VERSION }}
 
       - name: Download Xcode ${{ env.XCODE_VERSION }}
-        if: steps.xcodeapp.outputs.cache-hit != 'true' && steps.xcode.outputs.cache-hit != 'true'
+        if: steps.xc.outputs.use_hosted != 'true' && steps.xcodeapp.outputs.cache-hit != 'true' && steps.xcode.outputs.cache-hit != 'true'
         env:
           XCODES_USERNAME: ${{ secrets.XCODES_USERNAME }}
           XCODES_PASSWORD: ${{ secrets.XCODES_PASSWORD }}
@@ -187,13 +204,14 @@ jobs:
           ls -l "$RUNNER_TEMP/xcode-xip"
 
       - name: Save Xcode download
-        if: steps.xcodeapp.outputs.cache-hit != 'true' && steps.xcode.outputs.cache-hit != 'true'
+        if: steps.xc.outputs.use_hosted != 'true' && steps.xcodeapp.outputs.cache-hit != 'true' && steps.xcode.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/xcode-xip
           key: xcode-xip-${{ env.XCODE_VERSION }}
 
       - name: Install Xcode ${{ env.XCODE_VERSION }}
+        if: steps.xc.outputs.use_hosted != 'true'
         run: |
           sudo rm -rf /Applications/Xcode_26.[0-5]*.app
           archive=$RUNNER_TEMP/xcode-app/Xcode.tar.zst
@@ -218,11 +236,20 @@ jobs:
           xcodebuild -downloadComponent MetalToolchain
 
       - name: Save installed Xcode
-        if: steps.xcodeapp.outputs.cache-hit != 'true'
+        if: steps.xc.outputs.use_hosted != 'true' && steps.xcodeapp.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/xcode-app
           key: xcode-app-${{ env.XCODE_VERSION }}
+
+      - name: Prepare hosted Xcode
+        if: steps.xc.outputs.use_hosted == 'true'
+        run: |
+          xcodebuild -version
+          sudo xcodebuild -license accept
+          sudo xcodebuild -runFirstLaunch
+          xcodebuild -downloadPlatform iOS
+          xcodebuild -downloadComponent MetalToolchain
 
       - uses: actions/setup-python@v5
         with:

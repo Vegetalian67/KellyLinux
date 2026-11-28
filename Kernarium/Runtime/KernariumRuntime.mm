@@ -1645,7 +1645,7 @@ int runtimeRun(
             ? 1U : static_cast<uint32_t>(hostProcessorCount);
         if (guestProcessorCount == 0 ||
             guestProcessorCount > maximumGuestProcessorCount ||
-            guestMemoryMiB < 512U || guestMemoryMiB > 4096U ||
+            guestMemoryMiB < 512U || guestMemoryMiB > 8192U ||
             guestMemoryMiB % 64U != 0) {
             std::fputs(
                 "Kernarium: invalid guest CPU or memory configuration\n",

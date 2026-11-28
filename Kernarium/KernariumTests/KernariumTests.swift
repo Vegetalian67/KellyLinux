@@ -1097,7 +1097,7 @@ struct KernariumTests {
             #expect(
                 kernarium_runtime_loader_maximum_guest_memory_mib_for_limit(
                     0, vCPUs, none
-                ) == 4096
+                ) == 8192
             )
         }
         // The launch set the loader reports is the one the GPU budget
@@ -1258,7 +1258,7 @@ struct KernariumTests {
 
         // The maximum is a size of the stepper's range, whatever the bound
         // says.
-        for (said, expected) in [(0, 512), (600, 576), (2150, 2112), (99999, 4096)] {
+        for (said, expected) in [(0, 512), (600, 576), (2150, 2112), (99999, 8192)] {
             #expect(
                 configuration.maximumGuestMemoryMiB(
                     vCPUCount: 4, bound: { _ in said }

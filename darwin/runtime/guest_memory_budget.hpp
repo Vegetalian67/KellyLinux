@@ -13,7 +13,7 @@
  *
  *     E(v, G) = c(v, G) + t * v + E_rest
  *     c(v, G) = min(derive_budget(G, L), cap(v))      (the cap only where L != 0)
- *     G_max(v) = the largest G in {512, 576, ..., 4096} MiB with
+ *     G_max(v) = the largest G in {512, 576, ..., 8192} MiB with
  *                L - G - A - E(v, G) - S >= 384 MiB
  *     conservative(v) = G_max(v) under the launch set, in 512 MiB steps and
  *                  within 1536...4096 MiB, and never above G_max(v) under the
@@ -46,9 +46,14 @@ namespace uml::runtime::guest_memory {
 
 inline constexpr std::uint64_t mebibyte = std::uint64_t{1} << 20;
 
-/* The guest RAM a launch offers: 512 through 4096 MiB in 64 MiB steps. */
+/* The guest RAM a launch offers: 512 through 8192 MiB in 64 MiB steps. The
+ * top of the range is what a person may choose, not what a guest gets by
+ * default: default_guest_memory_maximum_mib stays at 4096, so a new guest is
+ * still sized conservatively, and maximum_guest_memory_mib steps a choice back
+ * down when the process limit cannot afford it. The runtime itself imposes no
+ * 4 GiB ceiling; the macOS launcher has always defaulted to mem=8G. */
 inline constexpr std::uint32_t guest_memory_minimum_mib = 512;
-inline constexpr std::uint32_t guest_memory_maximum_mib = 4096;
+inline constexpr std::uint32_t guest_memory_maximum_mib = 8192;
 inline constexpr std::uint32_t guest_memory_step_mib = 64;
 
 /* The default guest RAM of a new guest: a multiple of 512 MiB within this

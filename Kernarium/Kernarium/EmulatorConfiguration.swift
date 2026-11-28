@@ -70,7 +70,7 @@ struct EmulatorConfiguration: Equatable {
         Int(launchMemorySet.headroom_mib)
     }
     static let gpuBudgetParameterRangeMiB = 0...16384
-    static let guestMemoryRangeMiB = 512...4096
+    static let guestMemoryRangeMiB = 512...8192
     static let guestMemoryStepMiB = 64
     static let overlaySizeRangeGiB = 1...32
     // The release's data disk template allows 4 through 64 GiB; the setting
@@ -81,7 +81,7 @@ struct EmulatorConfiguration: Equatable {
     /// limit the system sets this process: the most the conservative launch
     /// set leaves the host GPU its floor for, in half-gibibyte steps within
     /// 1536...4096 MiB and never above the maximum the settings offer. A
-    /// device takes less than a Mac, which sets no limit and has 4096. A value
+    /// device takes less than a Mac, which sets no limit and has 8192. A value
     /// the user stored is kept.
     typealias DefaultGuestMemory = (_ vCPUCount: Int) -> Int
 
@@ -114,7 +114,7 @@ struct EmulatorConfiguration: Equatable {
 
     /// What the system allows: the runtime's own budget formula with the
     /// maximum set, read through the loader against the memory limit the
-    /// system sets this process, 4096 where it sets none (a Mac).
+    /// system sets this process, 8192 where it sets none (a Mac).
     static let systemGuestMemoryBound: GuestMemoryBound = { vCPUCount in
         Int(kernarium_runtime_loader_maximum_guest_memory_mib(
             UInt32(clamping: max(vCPUCount, 1)),
