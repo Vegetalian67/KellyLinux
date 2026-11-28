@@ -136,7 +136,7 @@ jobs:
           installed=$(xcodebuild -version 2>/dev/null | head -1 | awk '{print $2}')
           echo "hosted Xcode: ${installed:-none}"
           major=${installed%%.*}
-          if [ -n "$major" ] && [ "$major" -ge 26 ]; then
+          if [ -n "$major" ] && [ "$major" -ge 27 ]; then
             echo "use_hosted=true" >> "$GITHUB_OUTPUT"
           else
             echo "use_hosted=false" >> "$GITHUB_OUTPUT"
@@ -246,7 +246,7 @@ jobs:
         if: steps.xc.outputs.use_hosted == 'true'
         run: |
           # The image's default is the oldest 2x.x it carries; take the newest.
-          newest=$(ls -d /Applications/Xcode_2[67].*.app 2>/dev/null | sort -V | tail -1)
+          newest=$(ls -d /Applications/Xcode_27.*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$newest" ]; then sudo xcode-select -s "$newest"; fi
           xcodebuild -version
           sudo xcodebuild -license accept
