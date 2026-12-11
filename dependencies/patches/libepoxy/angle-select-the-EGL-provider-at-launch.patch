@@ -1,0 +1,40 @@
+From 567205eb52393047d5a19220c57112553a02e63d Mon Sep 17 00:00:00 2001
+From: Claude Code <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 23:07:52 +0800
+Subject: [PATCH] angle: select the EGL provider at launch
+
+The app can carry ANGLE's EGL/GLESv2 frameworks next to Mesa's. Read
+KERNARIUM_HOST_GL once, before the EGL handle is opened, so a launch can
+choose the Metal GLES provider; Mesa stays the default.
+---
+ src/dispatch_common.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/src/dispatch_common.c b/src/dispatch_common.c
+index b663a8e..34af34e 100644
+--- a/src/dispatch_common.c
++++ b/src/dispatch_common.c
+@@ -183,7 +183,19 @@
+ #if !PLATFORM_HAS_EGL || PLATFORM_HAS_GLX
+ #error "an Apple build of libepoxy needs EGL and no GLX"
+ #endif
+-#define EGL_LIB "@rpath/MesaEGL.framework/MesaEGL"
++/* The app carries up to two GL providers: Mesa (Zink on KosmicKrisp) is the
++ * default, and ANGLE's EGL/GLESv2 frameworks can be selected at launch with
++ * KERNARIUM_HOST_GL=angle. The environment is read before the handle is
++ * opened, so the choice is fixed for the life of the process. */
++static const char *
++epoxy_apple_egl_library(void)
++{
++    const char *backend = getenv("KERNARIUM_HOST_GL");
++    if (backend != NULL && strcmp(backend, "angle") == 0)
++        return "@rpath/EGL.framework/EGL";
++    return "@rpath/MesaEGL.framework/MesaEGL";
++}
++#define EGL_LIB epoxy_apple_egl_library()
+ #elif defined(__ANDROID__)
+ #define GLX_LIB "libGLESv2.so"
+ #define EGL_LIB "libEGL.so"
+-- 
+2.56.0
+

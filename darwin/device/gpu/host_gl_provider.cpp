@@ -27,17 +27,83 @@ extern "C" {
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <dlfcn.h>
+
 namespace uml::gpu {
 namespace {
 
-constexpr EGLenum kClientApi = EGL_OPENGL_API;
-constexpr EGLint kRenderableType = EGL_OPENGL_BIT;
+/* Two host GL providers can ship in one app: Mesa's EGL (Zink on
+ * KosmicKrisp, desktop GL) by default, and ANGLE's EGL/GLESv2 frameworks
+ * (GLES on Metal) when the launch sets KERNARIUM_HOST_GL=angle. The choice is
+ * read once, before libepoxy opens its EGL_LIB, so it is fixed per process. */
+constexpr EGLenum kAnglePlatform = 0x3202;      /* EGL_PLATFORM_ANGLE_ANGLE */
+constexpr EGLAttrib kAnglePlatformType = 0x3203; /* EGL_PLATFORM_ANGLE_TYPE_ANGLE */
+constexpr EGLAttrib kAnglePlatformMetal = 0x3489; /* ..._TYPE_METAL_ANGLE */
+constexpr EGLint kEs3RenderableBit = 0x0040;     /* EGL_OPENGL_ES3_BIT */
+
+bool angleHost() noexcept
+{
+    static const bool selected = [] {
+        const char* backend = std::getenv("KERNARIUM_HOST_GL");
+        return backend != nullptr && std::strcmp(backend, "angle") == 0;
+    }();
+    return selected;
+}
+
+void* angleEglHandle() noexcept
+{
+    static void* handle = [] () -> void* {
+        if (!angleHost())
+            return nullptr;
+        void* opened = dlopen("@rpath/EGL.framework/EGL", RTLD_NOW | RTLD_LOCAL);
+        if (opened == nullptr)
+            std::fprintf(stderr, "ANGLE EGL unavailable: %s\n", dlerror());
+        return opened;
+    }();
+    return handle;
+}
+
+EGLDisplay angleGetPlatformDisplay(
+    EGLenum platform,
+    void* nativeDisplay,
+    const EGLAttrib* attributes) noexcept
+{
+    using Procedure = EGLDisplay (*)(EGLenum, void*, const EGLAttrib*);
+    static const auto procedure = reinterpret_cast<Procedure>(
+        angleEglHandle() == nullptr ? nullptr :
+            dlsym(angleEglHandle(), "eglGetPlatformDisplay"));
+    if (procedure == nullptr)
+        return EGL_NO_DISPLAY;
+    return procedure(platform, nativeDisplay, attributes);
+}
+
+EGLint eglErrorCode() noexcept
+{
+    if (!angleHost())
+        return eglGetError();
+    using Procedure = EGLint (*)();
+    static const auto procedure = reinterpret_cast<Procedure>(
+        angleEglHandle() == nullptr ? nullptr :
+            dlsym(angleEglHandle(), "eglGetError"));
+    return procedure == nullptr ? EGL_NOT_INITIALIZED : procedure();
+}
+
+EGLenum clientApi() noexcept
+{
+    return angleHost() ? EGL_OPENGL_ES_API : EGL_OPENGL_API;
+}
+
+EGLint renderableType() noexcept
+{
+    return angleHost() ? kEs3RenderableBit : EGL_OPENGL_BIT;
+}
 #if UML_GPU_SOFTWARE_RENDERER
 // The iOS Simulator has no Metal 4 device, so its provider is a Mesa software
 // rasterizer on the CPU: llvmpipe, which Mesa prefers once software rendering
@@ -64,7 +130,7 @@ void reportEglFailure(const char* operation) noexcept
         "%s EGL %s failed: 0x%04x\n",
         kProviderName,
         operation,
-        static_cast<unsigned int>(eglGetError()));
+        static_cast<unsigned int>(eglErrorCode()));
 }
 
 // The rendering API an EGL thread is bound to is per-thread state whose
@@ -76,7 +142,7 @@ void reportEglFailure(const char* operation) noexcept
 // reaches EGL instead.
 bool bindClientApi() noexcept
 {
-    if (eglBindAPI(kClientApi) == EGL_TRUE)
+    if (eglBindAPI(clientApi()) == EGL_TRUE)
         return true;
     reportEglFailure("API binding");
     return false;
@@ -182,26 +248,41 @@ void* HostGlProvider::display() noexcept
                 display_.load(std::memory_order_acquire)) {
             return publishedDisplay;
         }
-        // Mesa selects its Gallium driver from the process environment before
-        // the display is created, and the packaged provider offers exactly one
-        // driver. Set it here rather than inheriting an ambient choice, but
-        // leave a value that already names it alone: another component may
-        // hold a copy of the environment taken earlier, and an application
-        // that has one sets this value at launch for that reason.
-        const char* driverOverride = std::getenv(kDriverOverrideVariable);
-        if (driverOverride == nullptr ||
-            std::string_view(driverOverride) != kDriverOverride) {
-            ::setenv(kDriverOverrideVariable, kDriverOverride, 1);
+        /* The providers disagree on how a display comes into being: ANGLE
+         * names its Metal platform, and Mesa renders a surfaceless display on
+         * the one software device an Apple host has. */
+        EGLDisplay eglDisplay = EGL_NO_DISPLAY;
+        if (angleHost()) {
+            const EGLAttrib displayAttributes[] {
+                kAnglePlatformType, kAnglePlatformMetal,
+                EGL_NONE,
+            };
+            eglDisplay = angleGetPlatformDisplay(
+                kAnglePlatform, nullptr, displayAttributes);
+        } else {
+            // Mesa selects its Gallium driver from the process environment
+            // before the display is created, and the packaged provider offers
+            // exactly one driver. Set it here rather than inheriting an
+            // ambient choice, but leave a value that already names it alone:
+            // another component may hold a copy of the environment taken
+            // earlier, and an application that has one sets this value at
+            // launch for that reason.
+            const char* driverOverride =
+                std::getenv(kDriverOverrideVariable);
+            if (driverOverride == nullptr ||
+                std::string_view(driverOverride) != kDriverOverride) {
+                ::setenv(kDriverOverrideVariable, kDriverOverride, 1);
+            }
+            const EGLDeviceEXT device = softwareDevice();
+            if (device == EGL_NO_DEVICE_EXT)
+                return nullptr;
+            const EGLAttrib displayAttributes[] {
+                EGL_DEVICE_EXT, reinterpret_cast<EGLAttrib>(device),
+                EGL_NONE,
+            };
+            eglDisplay = eglGetPlatformDisplay(
+                EGL_PLATFORM_SURFACELESS_MESA, nullptr, displayAttributes);
         }
-        const EGLDeviceEXT device = softwareDevice();
-        if (device == EGL_NO_DEVICE_EXT)
-            return nullptr;
-        const EGLAttrib displayAttributes[] {
-            EGL_DEVICE_EXT, reinterpret_cast<EGLAttrib>(device),
-            EGL_NONE,
-        };
-        const auto eglDisplay = eglGetPlatformDisplay(
-            EGL_PLATFORM_SURFACELESS_MESA, nullptr, displayAttributes);
         if (eglDisplay == EGL_NO_DISPLAY) {
             reportEglFailure("display creation");
             return nullptr;
@@ -215,7 +296,7 @@ void* HostGlProvider::display() noexcept
         }
         const EGLint configAttributes[] {
             EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-            EGL_RENDERABLE_TYPE, kRenderableType,
+            EGL_RENDERABLE_TYPE, renderableType(),
             EGL_RED_SIZE, 8,
             EGL_GREEN_SIZE, 8,
             EGL_BLUE_SIZE, 8,
@@ -253,7 +334,7 @@ HostGlProvider::ContextProbe HostGlProvider::probeContext(
         .requestedMinor = minor,
     };
     if (display() == nullptr) {
-        result.eglError = static_cast<std::uint32_t>(eglGetError());
+        result.eglError = static_cast<std::uint32_t>(eglErrorCode());
         return result;
     }
 
@@ -285,17 +366,34 @@ HostGlProvider::ContextProbe HostGlProvider::probeContext(
     };
 
     try {
-        const EGLint attributes[] {
-            EGL_CONTEXT_MAJOR_VERSION_KHR, static_cast<EGLint>(major),
-            EGL_CONTEXT_MINOR_VERSION_KHR, static_cast<EGLint>(minor),
-            EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR,
-            EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR,
-            EGL_NONE,
-        };
-        context = eglCreateContext(
-            eglDisplay, eglConfig, EGL_NO_CONTEXT, attributes);
+        /* A core profile mask is a bad attribute under OpenGL ES, which has
+         * one profile; ANGLE takes a plain ES version instead. The caller
+         * probes the desktop 4.6 this provider serves first; on ANGLE that
+         * becomes the ES 3.0 the Metal backend supports. */
+        if (angleHost()) {
+            const EGLint contextMajor =
+                static_cast<EGLint>(std::min<std::uint32_t>(major, 3));
+            const EGLint contextMinor = 0;
+            const EGLint attributes[] {
+                EGL_CONTEXT_MAJOR_VERSION_KHR, contextMajor,
+                EGL_CONTEXT_MINOR_VERSION_KHR, contextMinor,
+                EGL_NONE,
+            };
+            context = eglCreateContext(
+                eglDisplay, eglConfig, EGL_NO_CONTEXT, attributes);
+        } else {
+            const EGLint attributes[] {
+                EGL_CONTEXT_MAJOR_VERSION_KHR, static_cast<EGLint>(major),
+                EGL_CONTEXT_MINOR_VERSION_KHR, static_cast<EGLint>(minor),
+                EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR,
+                EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR,
+                EGL_NONE,
+            };
+            context = eglCreateContext(
+                eglDisplay, eglConfig, EGL_NO_CONTEXT, attributes);
+        }
         if (context == EGL_NO_CONTEXT) {
-            result.eglError = static_cast<std::uint32_t>(eglGetError());
+            result.eglError = static_cast<std::uint32_t>(eglErrorCode());
             return result;
         }
         if (eglMakeCurrent(
@@ -303,7 +401,7 @@ HostGlProvider::ContextProbe HostGlProvider::probeContext(
                 EGL_NO_SURFACE,
                 EGL_NO_SURFACE,
                 context) != EGL_TRUE) {
-            result.eglError = static_cast<std::uint32_t>(eglGetError());
+            result.eglError = static_cast<std::uint32_t>(eglErrorCode());
             restore();
             return result;
         }
@@ -357,8 +455,9 @@ HostGlProvider::ContextProbe HostGlProvider::probeContext(
 
 std::uint64_t HostGlProvider::releaseCachedMemory() noexcept
 {
-    // No display, no driver screen: nothing is cached.
-    if (display_.load(std::memory_order_acquire) == nullptr)
+    // No display, no driver screen: nothing is cached. ANGLE has no Mesa
+    // allocator to ask.
+    if (display_.load(std::memory_order_acquire) == nullptr || angleHost())
         return 0;
     void* entry = releaseCachedMemory_.load(std::memory_order_acquire);
     if (entry == nullptr) {
@@ -377,15 +476,21 @@ void* HostGlProvider::createContext(
     const virgl_renderer_gl_ctx_param& parameters) noexcept
 {
     try {
-        // vrend probes desktop versions from 4.6 downwards and never asks for
-        // a compatibility profile on this provider.
-        if (parameters.version != 2 || parameters.compat_ctx ||
-            parameters.major_ver < 3 ||
-            parameters.major_ver > 4) {
+        if (parameters.version != 2)
+            return nullptr;
+        if (angleHost()) {
+            // vrend asks for the ES version it detected; ANGLE on Metal
+            // serves ES 3.x.
+            if (parameters.major_ver < 2 || parameters.major_ver > 3)
+                return nullptr;
+        } else if (parameters.compat_ctx || parameters.major_ver < 3 ||
+                   parameters.major_ver > 4) {
+            // vrend probes desktop versions from 4.6 downwards and never asks
+            // for a compatibility profile on this provider.
             return nullptr;
         }
-        // display() also binds the calling thread to the desktop API, which a
-        // core profile mask needs: it is a bad attribute under OpenGL ES.
+        // display() also binds the calling thread to the provider's API,
+        // which a core profile mask needs: it is a bad attribute under ES.
         if (display() == nullptr)
             return nullptr;
         std::lock_guard lock(mutex_);
@@ -398,17 +503,30 @@ void* HostGlProvider::createContext(
             if (shared == EGL_NO_CONTEXT)
                 return nullptr;
         }
-        const EGLint attributes[] {
-            EGL_CONTEXT_MAJOR_VERSION_KHR,
-            static_cast<EGLint>(parameters.major_ver),
-            EGL_CONTEXT_MINOR_VERSION_KHR,
-            static_cast<EGLint>(parameters.minor_ver),
-            EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR,
-            EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR,
-            EGL_NONE,
-        };
-        const auto context = eglCreateContext(
-            eglDisplay, eglConfig, shared, attributes);
+        EGLContext context = EGL_NO_CONTEXT;
+        if (angleHost()) {
+            const EGLint attributes[] {
+                EGL_CONTEXT_MAJOR_VERSION_KHR,
+                static_cast<EGLint>(parameters.major_ver),
+                EGL_CONTEXT_MINOR_VERSION_KHR,
+                static_cast<EGLint>(parameters.minor_ver),
+                EGL_NONE,
+            };
+            context = eglCreateContext(
+                eglDisplay, eglConfig, shared, attributes);
+        } else {
+            const EGLint attributes[] {
+                EGL_CONTEXT_MAJOR_VERSION_KHR,
+                static_cast<EGLint>(parameters.major_ver),
+                EGL_CONTEXT_MINOR_VERSION_KHR,
+                static_cast<EGLint>(parameters.minor_ver),
+                EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR,
+                EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR,
+                EGL_NONE,
+            };
+            context = eglCreateContext(
+                eglDisplay, eglConfig, shared, attributes);
+        }
         if (context == EGL_NO_CONTEXT) {
             reportEglFailure("context creation");
             return nullptr;

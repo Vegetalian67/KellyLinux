@@ -353,6 +353,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
           mkdir -p .build/ipa/Payload
           cp -R .build/ci-derived-data/Build/Products/Release-iphoneos/Kernarium.app .build/ipa/Payload/
+          # The alternative host GL provider: ANGLE's EGL/GLESv2 frameworks let
+          # a launch select GLES on Metal (KERNARIUM_HOST_GL=angle) while Mesa
+          # stays the default. They are loaded at runtime, never linked.
+          mkdir -p .build/ipa/Payload/Kernarium.app/Frameworks
+          cp -R Kernarium/Vendor/ANGLE/EGL.framework \
+            Kernarium/Vendor/ANGLE/GLESv2.framework \
+            .build/ipa/Payload/Kernarium.app/Frameworks/
           (cd .build/ipa && zip -qry KellyLinux-unsigned.ipa Payload)
 
       - uses: actions/upload-artifact@v4
