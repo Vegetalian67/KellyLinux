@@ -29,8 +29,17 @@ struct KernariumApp: App {
         // is forced.
         #if targetEnvironment(simulator)
         setenv("LIBGL_ALWAYS_SOFTWARE", "true", 1)
+        // The Simulator carries no ANGLE frameworks.
+        setenv("KERNARIUM_HOST_GL", "mesa", 1)
         #else
         setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1)
+        // The settings' host GPU choice, read by the provider when it
+        // creates the renderer's EGL display.
+        setenv(
+            "KERNARIUM_HOST_GL",
+            HostGLBackend.stored(in: .standard) == .angle ? "angle" : "mesa",
+            1
+        )
         #endif
     }
 

@@ -11,6 +11,7 @@ struct EmulatorSettingsView: View {
     @State private var configuration: EmulatorConfiguration
     @State private var backgroundMode: BackgroundMode
     @State private var backgroundLimitMinutes: Int
+    @State private var hostGL: HostGLBackend
 
     private let maximumVCPUCount: Int
     private let defaults: UserDefaults
@@ -54,6 +55,7 @@ struct EmulatorSettingsView: View {
         ) ? availableRootfsFilenames : [loaded.rootfsFilename] +
             availableRootfsFilenames
         _configuration = State(initialValue: loaded)
+        _hostGL = State(initialValue: HostGLBackend.stored(in: defaults))
         let background = BackgroundSettings(defaults: defaults)
         _backgroundMode = State(
             initialValue: background.mode(forGuest: loaded.rootfsFilename)
@@ -87,6 +89,23 @@ struct EmulatorSettingsView: View {
                 Section("Hardware") {
                     Toggle("Retina mode", isOn: $configuration.retinaMode)
                         .accessibilityIdentifier("retinaModeToggle")
+
+                    Picker("Host GPU", selection: $hostGL) {
+                        ForEach(HostGLBackend.allCases, id: \.self) { backend in
+                            Text(backend.title).tag(backend)
+                        }
+                    }
+                    .accessibilityIdentifier("hostGLPicker")
+
+                    Text(
+                        "Mesa renders desktop OpenGL through Zink on " +
+                            "KosmicKrisp. ANGLE renders GLES straight onto " +
+                            "Metal, one translation less, and can be " +
+                            "smoother for the desktop; guests that need " +
+                            "desktop OpenGL 4.x stay on Mesa."
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
 
                     Toggle(
                         "Automatically resize guest display",
@@ -277,6 +296,7 @@ struct EmulatorSettingsView: View {
 
     private func save() {
         configuration.save(defaults: defaults)
+        hostGL.save(in: defaults)
         let background = BackgroundSettings(defaults: defaults)
         background.setMode(
             backgroundMode,
@@ -287,5 +307,29 @@ struct EmulatorSettingsView: View {
             forGuest: configuration.rootfsFilename
         )
         dismiss()
+    }
+}
+
+/// Which packaged host GL provider the next launch boots the guest on.
+enum HostGLBackend: String, CaseIterable {
+    case mesa
+    case angle
+
+    static let defaultsKey = "emulator.hostGL"
+
+    var title: String {
+        switch self {
+        case .mesa: "Mesa (Zink on KosmicKrisp)"
+        case .angle: "ANGLE (GLES on Metal)"
+        }
+    }
+
+    static func stored(in defaults: UserDefaults) -> HostGLBackend {
+        defaults.string(forKey: defaultsKey)
+            .flatMap(HostGLBackend.init(rawValue:)) ?? .mesa
+    }
+
+    func save(in defaults: UserDefaults) {
+        defaults.set(rawValue, forKey: Self.defaultsKey)
     }
 }
