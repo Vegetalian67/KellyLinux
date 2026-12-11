@@ -1,0 +1,17 @@
+name: runner probe
+on: workflow_dispatch
+jobs:
+  macos26:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - run: uname -a && sw_vers && xcodebuild -version || true
+  macos15:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - run: uname -a && sw_vers && xcodebuild -version || true
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: uname -a
